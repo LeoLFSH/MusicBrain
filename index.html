@@ -679,10 +679,12 @@
         <div class="side" id="rec-title">Discover</div>
         <p class="rec-help" id="rec-help"></p>
         <div class="vcount" id="rec-count"></div>
-        <div class="controls"><button type="button" class="pill" id="gh-toggle" hidden>✎ Judge the picks</button><span class="hint" id="gh-state"></span></div>
+        <div class="controls" id="v-tools" hidden><button type="button" class="pill" id="v-download">⬇ Download verdicts</button>
+          <button type="button" class="pill" id="gh-toggle" hidden>Sync with GitHub (optional)</button><span class="hint" id="gh-state"></span></div>
         <div class="ghconnect" id="gh-connect" hidden>
-          <p>Saving needs a GitHub token that can only write to this site's repository. It stays in this browser
-            (do it once per device). On GitHub: <b>Fine-grained token</b> → Repository access: <b>Only select repositories</b> →
+          <p>Optional: with sync, verdicts from every device land in the site's repository and the recommender reads them
+            without downloads. It needs a GitHub token that can only write to this repository; it stays in this browser
+            (once per device). On GitHub: <b>Fine-grained token</b> → Repository access: <b>Only select repositories</b> →
             <b id="gh-repo-name">this repo</b> → Repository permissions: <b>Contents: Read and write</b>.</p>
           <p><a id="gh-new" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create the token on GitHub ↗</a></p>
           <div class="controls"><input type="password" id="gh-token" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-label="GitHub token">
@@ -1977,26 +1979,43 @@
       } else {
         document.getElementById('rec-eval').hidden = true;
       }
-      // ---- the list, with my verdict on each pick (-- - = + ++). Editable only on the private page
-      // (python mb.py serve leo answers api/feedback); on the public page the verdicts are read-only.
+      // ---- the list, with my verdict on each pick (-- - = + ++). Ready on the page, no setup:
+      //  every verdict is saved in this browser at once (localStorage). The recommender gets them from
+      //    - "Download verdicts" (musicbrain-verdicts.json; recommend.py looks for it in ~/Downloads), or
+      //    - optional GitHub sync (feedback/verdicts.json in the site's repo, written with a token kept in this browser), or
+      //    - the private page (python mb.py serve), which saves straight into data/feedback.json and the Obsidian note.
+      // Everyone sees the synced verdicts read from the repo; a verdict made in this browser shows on top of them.
       var FITS = ['--', '-', '=', '+', '++'];
       var FIT_NAME = { '--': 'bad pick', '-': 'not for me', '=': 'fine', '+': 'good pick', '++': 'great find' };
-      var verdicts = RC.verdicts || {}, canEdit = false, liveV = false, mode = null;
       var recList = document.getElementById('rec-list');
       document.getElementById('rec-title').textContent = 'Discover · ' + (RC.date || '') + ' · ' + RC.list.length + ' picks';
+      var LS_KEY = 'musicbrain-verdicts', storageOk = true;
+      function readLocal() { try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch (e) { storageOk = false; return {}; } }
+      function writeLocal(o) { try { localStorage.setItem(LS_KEY, JSON.stringify(o)); return true; } catch (e) { storageOk = false; return false; } }
+      var staticEntries = {}; Object.keys(RC.verdicts || {}).forEach(function (k) { staticEntries[k] = { fit: RC.verdicts[k], at: '' }; });
+      var repoEntries = {}, localEntries = readLocal(), mode = 'web', canEdit = storageOk, verdicts = {};
+      function newest() {  // all sources merged, newest verdict per song wins
+        var out = {};
+        [staticEntries, repoEntries, localEntries].forEach(function (src) {
+          Object.keys(src).forEach(function (k) { if (!out[k] || (src[k].at || '') >= (out[k].at || '')) out[k] = src[k]; });
+        });
+        return out;
+      }
+      function fromEntries(data) {  // {id: {fit, at, ...}} -> {id: fit}; a cleared verdict is {fit: null}
+        var out = {}; Object.keys(data).forEach(function (k) { if (data[k] && FITS.indexOf(data[k].fit) >= 0) out[k] = data[k].fit; }); return out;
+      }
+      function refresh() { if (mode !== 'local') verdicts = fromEntries(newest()); drawRecs(); }
       function spotifyUrl(r) {
         return r.spotify_id ? 'https://open.spotify.com/track/' + encodeURIComponent(r.spotify_id)
                             : 'https://open.spotify.com/search/' + encodeURIComponent(r.artist + ' ' + r.name);
       }
       function drawCounts() {
         var c = {}, n = 0; FITS.forEach(function (f) { c[f] = 0; });
-        var src = liveV ? Object.keys(verdicts).map(function (k) { return verdicts[k]; }) : null;
-        if (src) src.forEach(function (f) { if (c[f] != null) { c[f]++; n++; } });
-        else FITS.forEach(function (f) { c[f] = (RC.verdict_counts || {})[f] || 0; n += c[f]; });
+        Object.keys(verdicts).forEach(function (k) { if (c[verdicts[k]] != null) { c[verdicts[k]]++; n++; } });
         var el = document.getElementById('rec-count');
-        if (!n) { el.innerHTML = canEdit ? '<span>No verdicts yet.</span>' : ''; return; }
+        if (!n) { el.innerHTML = canEdit ? '<span>No verdicts yet: listen, then tap one.</span>' : ''; return; }
         var hits = c['+'] + c['++'];
-        el.innerHTML = '<span>' + (canEdit ? 'My verdicts' : 'My verdicts so far') + ':</span>' + FITS.slice().reverse().map(function (f) {
+        el.innerHTML = '<span>My verdicts:</span>' + FITS.slice().reverse().map(function (f) {
           return '<span class="v" title="' + FIT_NAME[f] + '">' + f + ' ' + c[f] + '</span>';
         }).join('') + '<span>· hit rate ' + Math.round(100 * hits / n) + '% (+ or ++)</span>';
       }
@@ -2015,22 +2034,17 @@
         }).join('');
         drawCounts();
       }
-      var HELP_LOCAL = 'Listen on Spotify, then judge <b>the pick, not the song</b>: I can love a song and still find it a bad ' +
-        'recommendation (I knew it, or it is not what I want to discover). The next run learns from it.';
-      document.getElementById('rec-help').innerHTML = 'Tap ▶ Spotify to listen. After listening I judge each pick, from <b>--</b> bad pick to ' +
-        '<b>++</b> great find; good picks become "more like this" in the next run, bad ones "less like this".';
-      drawRecs();
-      // ---- saving verdicts. Two ways:
-      //  local:  the private page (python mb.py serve) answers api/feedback and writes data/feedback.json + the note
-      //  github: the public page writes feedback/verdicts.json in the site's repo with a token kept in this browser;
-      //          everyone else reads that file (read-only). The pipeline pulls it before learning from it.
+      document.getElementById('rec-help').innerHTML = 'Listen on Spotify, then judge <b>the pick, not the song</b>: I can love a song and still find it a bad ' +
+        'recommendation (I knew it, or it is not what I want to discover). <b>--</b> bad pick · <b>-</b> not for me · <b>=</b> fine · ' +
+        '<b>+</b> good pick · <b>++</b> great find. Tap a verdict again to clear it.';
+
+      // ---- GitHub sync (optional)
       var REPO = PR0.feedback_repo || null, GH_FILE = 'feedback/verdicts.json';
-      var GH_KEY = 'musicbrain-gh-token:' + REPO;
+      var GH_KEY = 'musicbrain-gh-token:' + REPO, GH_URL = REPO ? 'https://api.github.com/repos/' + REPO + '/contents/' + GH_FILE : null;
       function ghToken() { try { return localStorage.getItem(GH_KEY); } catch (e) { return null; } }
       function ghHeaders(tok) { var h = { Accept: 'application/vnd.github+json' }; if (tok) h.Authorization = 'Bearer ' + tok; return h; }
       function b64dec(t) { return decodeURIComponent(escape(atob(t.replace(/\s/g, '')))); }
       function b64enc(t) { return btoa(unescape(encodeURIComponent(t))); }
-      var GH_URL = REPO ? 'https://api.github.com/repos/' + REPO + '/contents/' + GH_FILE : null;
       function ghRead(tok) {
         return fetch(GH_URL + '?t=' + Date.now(), { headers: ghHeaders(tok), cache: 'no-store' }).then(function (r) {
           if (r.status === 404) return { sha: null, data: {} };
@@ -2038,79 +2052,93 @@
           return r.json().then(function (j) { return { sha: j.sha, data: JSON.parse(b64dec(j.content)) }; });
         });
       }
-      function fromEntries(data) {  // {id: {fit, at, ...}} -> {id: fit}, cleared verdicts are {fit: null}
-        var out = {}; Object.keys(data).forEach(function (k) { if (data[k] && FITS.indexOf(data[k].fit) >= 0) out[k] = data[k].fit; }); return out;
-      }
-      function ghWrite(id, entry, label, tries) {
+      function ghWrite(changes, label, tries) {  // changes: {id: entry}; only replaces older entries
         var tok = ghToken();
         return ghRead(tok).then(function (f) {
-          f.data[id] = entry;
-          var body = { message: 'verdict ' + (entry.fit || 'cleared') + ': ' + label, content: b64enc(JSON.stringify(f.data, null, 1) + '\n') };
+          var n = 0;
+          Object.keys(changes).forEach(function (k) { if (!f.data[k] || (changes[k].at || '') > (f.data[k].at || '')) { f.data[k] = changes[k]; n++; } });
+          if (!n) return f.data;
+          var body = { message: label, content: b64enc(JSON.stringify(f.data, null, 1) + '\n') };
           if (f.sha) body.sha = f.sha;
           return fetch(GH_URL, { method: 'PUT', headers: Object.assign(ghHeaders(tok), { 'Content-Type': 'application/json' }), body: JSON.stringify(body) })
             .then(function (r) {
-              if ((r.status === 409 || r.status === 422) && (tries || 0) < 2) return ghWrite(id, entry, label, (tries || 0) + 1);  // someone saved in between
+              if ((r.status === 409 || r.status === 422) && (tries || 0) < 2) return ghWrite(changes, label, (tries || 0) + 1);  // saved in between
               if (r.status === 401 || r.status === 403) throw new Error('the token was refused (expired, or no write access to ' + REPO + ')');
               if (!r.ok) throw new Error('GitHub ' + r.status);
               return f.data;
             });
         });
       }
-      function enable(how) {
-        mode = how; canEdit = true;
-        document.getElementById('rec-help').innerHTML = HELP_LOCAL + ' <b>--</b> bad pick · <b>-</b> not for me · <b>=</b> fine · <b>+</b> good pick · <b>++</b> great find. ' +
-          'Tap a verdict again to clear it.';
-        drawRecs();
+      var synced = false, ghState = document.getElementById('gh-state');
+      function stateText() {
+        ghState.textContent = mode === 'local' ? 'Saved to data/feedback.json and the Discover note'
+          : !storageOk ? 'This browser blocks storage: verdicts cannot be kept'
+          : synced ? 'Saved in this browser and synced to GitHub' : 'Saved in this browser';
+        document.getElementById('gh-toggle').textContent = synced ? 'Stop syncing this browser' : 'Sync with GitHub (optional)';
       }
+
       recList.addEventListener('click', function (e) {
         var b = e.target.closest('.verdict button'); if (!b || !canEdit) return;
         var li = b.closest('.rec'), id = li.dataset.dz, r = RC.list[+li.dataset.n];
         var fit = verdicts[id] === b.dataset.fit ? null : b.dataset.fit;  // tap the same verdict again to clear it
-        var box = b.parentNode; box.classList.add('saving');
         var info = { artist: r.artist, name: r.name, list: RC.date, rank: +li.dataset.n + 1, model: RC.model };
-        var saved = mode === 'local'
-          ? fetch('api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ deezer_id: id, fit: fit }, info)) })
-              .then(function (res) { if (!res.ok) throw new Error(res.status); return res.json(); }).then(function (j) { return j.verdicts || {}; })
-          : ghWrite(id, Object.assign({ fit: fit, at: new Date().toISOString().slice(0, 19) + '+00:00' }, info), r.artist + ' – ' + r.name).then(fromEntries);
-        saved.then(function (v) { verdicts = v; liveV = true; drawRecs(); })
-          .catch(function (err) {
-            box.classList.remove('saving');
-            alert('The verdict could not be saved: ' + err.message + (mode === 'local' ? '. Is python mb.py serve still running?' : '.'));
-          });
+        if (mode === 'local') {
+          var box = b.parentNode; box.classList.add('saving');
+          fetch('api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ deezer_id: id, fit: fit }, info)) })
+            .then(function (res) { if (!res.ok) throw new Error(res.status); return res.json(); })
+            .then(function (j) { verdicts = j.verdicts || {}; drawRecs(); })
+            .catch(function (err) { box.classList.remove('saving'); alert('The verdict could not be saved (' + err.message + '). Is python mb.py serve still running?'); });
+          return;
+        }
+        var entry = Object.assign({ fit: fit, at: new Date().toISOString().slice(0, 19) + '+00:00' }, info);
+        localEntries[id] = entry;
+        if (!writeLocal(localEntries)) { stateText(); alert('This browser blocks storage, so the verdict cannot be kept.'); return; }
+        refresh();
+        if (synced) {
+          var ch = {}; ch[id] = entry;
+          ghWrite(ch, 'verdict ' + (fit || 'cleared') + ': ' + r.artist + ' – ' + r.name)
+            .then(function (d) { repoEntries = d; })
+            .catch(function (err) { ghState.textContent = 'Saved in this browser · GitHub sync failed: ' + err.message; });
+        }
       });
-      // GitHub connection (public page)
-      var ghToggle = document.getElementById('gh-toggle'), ghPanel = document.getElementById('gh-connect'), ghState = document.getElementById('gh-state');
-      function ghUi() {
-        var on = mode === 'github';
-        ghToggle.textContent = on ? 'Disconnect this browser' : '✎ Judge the picks';
-        ghState.textContent = on ? 'Saving to GitHub · ' + REPO : '';
-      }
+
+      document.getElementById('v-download').addEventListener('click', function () {
+        var all = newest(), blob = new Blob([JSON.stringify(all, null, 1) + '\n'], { type: 'application/json' });
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'musicbrain-verdicts.json';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        ghState.textContent = 'Downloaded ' + Object.keys(fromEntries(all)).length + ' verdicts: the next recommender run picks them up from Downloads';
+      });
+
+      var ghToggle = document.getElementById('gh-toggle'), ghPanel = document.getElementById('gh-connect');
       function ghConnect(tok, quiet) {
-        // the token must be able to write to the repo (permissions.push), or saving would fail later
+        // the token must be able to write to the repo (permissions.push), or syncing would fail later
         return fetch('https://api.github.com/repos/' + REPO, { headers: ghHeaders(tok), cache: 'no-store' }).then(function (r) {
           if (!r.ok) throw new Error(r.status === 401 ? 'GitHub refused this token' : 'GitHub ' + r.status);
           return r.json();
         }).then(function (j) {
           if (!j.permissions || !j.permissions.push) throw new Error('this token cannot write to ' + REPO + ' (Contents: Read and write)');
           try { localStorage.setItem(GH_KEY, tok); } catch (e) { throw new Error('this browser blocks storage'); }
-          ghPanel.hidden = true; enable('github'); ghUi();
-          return ghRead(tok).then(function (f) { verdicts = fromEntries(f.data); liveV = true; drawRecs(); });
+          synced = true; ghPanel.hidden = true; stateText();
+          // send what this browser judged before syncing
+          return ghWrite(localEntries, 'verdicts from a browser').then(function (d) { repoEntries = d; refresh(); });
         }).catch(function (err) {
-          if (quiet) { ghUi(); return; }
+          if (quiet) { stateText(); return; }
           document.getElementById('gh-msg').textContent = 'Not connected: ' + err.message + '.';
         });
       }
-      function setupGithub() {
-        if (!REPO || mode === 'local') return;
+      function setupWeb() {
+        mode = 'web'; canEdit = storageOk;
+        document.getElementById('v-tools').hidden = false;
+        refresh(); stateText();
+        if (!REPO) return;
         document.getElementById('gh-repo-name').textContent = REPO.split('/')[1];
         ghToggle.hidden = false;
-        // everyone sees the live verdicts (read-only); falls back to the ones built into the page
-        ghRead(null).then(function (f) { if (!canEdit) { verdicts = fromEntries(f.data); liveV = true; drawRecs(); } }).catch(function () {});
+        ghRead(null).then(function (f) { repoEntries = f.data; refresh(); }).catch(function () {});  // synced verdicts, for everyone
         ghToggle.addEventListener('click', function () {
-          if (mode === 'github') {
-            if (!confirm('Forget the GitHub token in this browser? Verdicts already saved stay on GitHub.')) return;
+          if (synced) {
+            if (!confirm('Stop syncing and forget the GitHub token in this browser? Verdicts stay saved here and on GitHub.')) return;
             try { localStorage.removeItem(GH_KEY); } catch (e) {}
-            mode = null; canEdit = false; drawRecs(); ghUi(); return;
+            synced = false; stateText(); return;
           }
           ghPanel.hidden = !ghPanel.hidden;
           if (!ghPanel.hidden) document.getElementById('gh-token').focus();
@@ -2123,11 +2151,13 @@
         var saved = ghToken();
         if (saved) ghConnect(saved, true);
       }
+      refresh();
       // the private page (mb.py serve) answers api/feedback; GitHub Pages does not
       fetch('api/feedback', { cache: 'no-store' }).then(function (res) {
         if (!res.ok || !(res.headers.get('Content-Type') || '').includes('json')) throw new Error('no local api');
-        return res.json().then(function (j) { verdicts = j.verdicts || {}; liveV = true; enable('local'); });
-      }).catch(setupGithub);
+        return res.json().then(function (j) { mode = 'local'; canEdit = true; verdicts = j.verdicts || {}; document.getElementById('v-tools').hidden = false;
+          document.getElementById('v-download').hidden = true; stateText(); drawRecs(); });
+      }).catch(setupWeb);
       document.getElementById('rec-method').textContent = fmt(RC.candidates || 0) + ' candidates (incl. a control group of chart songs, never recommended) · ' +
         fmt(RC.library || 0) + ' library songs, weighted by Spotify top lists, Liked Songs and play counts · Essentia + CLAP embeddings → PCA · ' +
         'cross-fitted PyTorch network (in → 128 → 32 → 1) · MMR diversity · Spotify links matched by ISRC · my verdicts (++ … --) become extra positive / negative examples in the next run';
