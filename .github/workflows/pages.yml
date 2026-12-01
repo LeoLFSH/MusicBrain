@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "feedback/**"   # verdicts saved by the page itself: no redeploy needed, the page reads them live
 
 permissions:
   contents: read
