@@ -110,11 +110,37 @@
   .era-card .when { font: 12px var(--mono); color: var(--label); }
   .era-card .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .era-card .up { color: #9CCBEE; } .era-card .down { color: #F0A57E; }
-  .recrow { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px; padding: 6px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; }
-  .recrow:hover, .recrow:focus-visible { background: var(--sleeve); outline: 1px solid var(--groove); }
-  .recrow i { font: 12px var(--mono); font-style: normal; color: var(--accent); }
-  .recrow small { color: var(--label); }
-  #rec-list { max-height: 520px; overflow: auto; }
+  .rec-side { display: flex; flex-direction: column; gap: 12px; justify-content: center; }
+  .rec-help { margin: 0; color: var(--label); font-size: 14px; line-height: 1.5; }
+  .rec-help b { color: var(--ink); font-weight: 600; }
+  .vcount { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font: 13px var(--mono); color: var(--label); }
+  .vcount .v { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--groove); color: var(--ink); }
+  .recgrid { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  @media (max-width: 600px) { .recgrid { grid-template-columns: 1fr; } }
+  .rec { border: 1px solid var(--groove); border-radius: 10px; background: var(--ground); padding: 12px 14px; display: grid; gap: 10px; }
+  .rec[data-fit="++"] { border-color: #4F9BE8; } .rec[data-fit="+"] { border-color: #2F6A9E; }
+  .rec[data-fit="-"] { border-color: #8A4A2E; } .rec[data-fit="--"] { border-color: #E2703F; }
+  .rec-top { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px; }
+  .rec-top i { font: 12px var(--mono); font-style: normal; color: var(--accent); padding-top: 3px; }
+  .rec-top b { color: var(--ink); font-weight: 600; }
+  .rec-top small { display: block; color: var(--label); margin-top: 2px; }
+  .rec-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .rec-links { display: flex; gap: 6px; align-items: center; }
+  .spot { font: 600 13px var(--body); color: var(--ground); background: var(--ink); border-radius: 999px; padding: 6px 14px; text-decoration: none; white-space: nowrap; }
+  .spot:hover, .spot:focus-visible { background: #4F9BE8; color: var(--ground); }
+  .dz { font: 12px var(--mono); color: var(--label); text-decoration: none; padding: 6px 4px; }
+  .dz:hover { color: var(--ink); }
+  .verdict { display: inline-flex; border: 1px solid var(--groove); border-radius: 999px; overflow: hidden; }
+  .verdict button { all: unset; cursor: pointer; font: 600 13px var(--mono); color: var(--label); padding: 6px 0; width: 38px; text-align: center; }
+  .verdict button + button { border-left: 1px solid var(--groove); }
+  .verdict button:hover, .verdict button:focus-visible { color: var(--ink); background: var(--sleeve); }
+  .verdict button[aria-pressed="true"][data-fit="--"] { background: #E2703F; color: #000; }
+  .verdict button[aria-pressed="true"][data-fit="-"] { background: #8A4A2E; color: var(--ink); }
+  .verdict button[aria-pressed="true"][data-fit="="] { background: #5B6873; color: var(--ink); }
+  .verdict button[aria-pressed="true"][data-fit="+"] { background: #2F6A9E; color: var(--ink); }
+  .verdict button[aria-pressed="true"][data-fit="++"] { background: #4F9BE8; color: #000; }
+  .verdict.saving { opacity: .6; }
+  .vbadge { font: 600 13px var(--mono); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--groove); color: var(--ink); }
   .wordgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
   .wcard { border: 1px solid var(--groove); border-radius: 10px; background: var(--ground); padding: 12px 14px; }
   .wcard h4 { margin: 0 0 8px; font: 600 14px var(--body); color: var(--ink); }
@@ -646,8 +672,13 @@
     </div>
     <div class="pair">
       <div class="chart mid loading" id="rec-eval">Loading…</div>
-      <ul class="alike" id="rec-list"></ul>
+      <div class="rec-side">
+        <div class="side" id="rec-title">Discover</div>
+        <p class="rec-help" id="rec-help"></p>
+        <div class="vcount" id="rec-count"></div>
+      </div>
     </div>
+    <ul class="recgrid" id="rec-list"></ul>
     <p class="method" id="rec-method"></p>
   </section>
 
@@ -1933,13 +1964,73 @@
       } else {
         document.getElementById('rec-eval').hidden = true;
       }
-      document.getElementById('rec-list').innerHTML = '<li class="side">Discover · ' + esc(RC.date || '') + '</li>' + RC.list.map(function (r, n) {
-        return '<li><a class="recrow" href="https://www.deezer.com/track/' + r.deezer_id + '" target="_blank" rel="noopener"><i>' + (n + 1) + '</i><span>' + esc(r.name) +
-          ' <small>' + esc(r.artist) + (r.new_artist ? ' · new artist' : '') + ' · because of ' + esc(String(r.because).split(' – ')[0]) + '</small></span></a></li>';
-      }).join('');
+      // ---- the list, with my verdict on each pick (-- - = + ++). Editable only on the private page
+      // (python mb.py serve leo answers api/feedback); on the public page the verdicts are read-only.
+      var FITS = ['--', '-', '=', '+', '++'];
+      var FIT_NAME = { '--': 'bad pick', '-': 'not for me', '=': 'fine', '+': 'good pick', '++': 'great find' };
+      var verdicts = RC.verdicts || {}, canEdit = false;
+      var recList = document.getElementById('rec-list');
+      document.getElementById('rec-title').textContent = 'Discover · ' + (RC.date || '') + ' · ' + RC.list.length + ' picks';
+      function spotifyUrl(r) {
+        return r.spotify_id ? 'https://open.spotify.com/track/' + encodeURIComponent(r.spotify_id)
+                            : 'https://open.spotify.com/search/' + encodeURIComponent(r.artist + ' ' + r.name);
+      }
+      function drawCounts() {
+        var c = {}, n = 0; FITS.forEach(function (f) { c[f] = 0; });
+        var src = canEdit ? Object.keys(verdicts).map(function (k) { return verdicts[k]; }) : null;
+        if (src) src.forEach(function (f) { if (c[f] != null) { c[f]++; n++; } });
+        else FITS.forEach(function (f) { c[f] = (RC.verdict_counts || {})[f] || 0; n += c[f]; });
+        var el = document.getElementById('rec-count');
+        if (!n) { el.innerHTML = canEdit ? '<span>No verdicts yet.</span>' : ''; return; }
+        var hits = c['+'] + c['++'];
+        el.innerHTML = '<span>' + (canEdit ? 'My verdicts' : 'My verdicts so far') + ':</span>' + FITS.slice().reverse().map(function (f) {
+          return '<span class="v" title="' + FIT_NAME[f] + '">' + f + ' ' + c[f] + '</span>';
+        }).join('') + '<span>· hit rate ' + Math.round(100 * hits / n) + '% (+ or ++)</span>';
+      }
+      function drawRecs() {
+        recList.innerHTML = RC.list.map(function (r, n) {
+          var id = String(r.deezer_id), v = verdicts[id];
+          var judge = canEdit ? '<div class="verdict" role="group" aria-label="How good a pick was ' + esc(r.name) + '?">' + FITS.map(function (f) {
+                return '<button type="button" data-fit="' + f + '" aria-pressed="' + (v === f) + '" title="' + FIT_NAME[f] + '">' + f + '</button>';
+              }).join('') + '</div>'
+            : (v ? '<span class="vbadge" title="my verdict: ' + FIT_NAME[v] + '">' + v + '</span>' : '');
+          return '<li class="rec" data-dz="' + id + '" data-n="' + n + '"' + (v ? ' data-fit="' + v + '"' : '') + '>' +
+            '<div class="rec-top"><i>' + (n + 1) + '</i><div><b>' + esc(r.name) + '</b> · ' + esc(r.artist) +
+            '<small>' + (r.new_artist ? 'new artist · ' : '') + esc(r.cluster || '') + ' · because of ' + esc(String(r.because).split(' – ')[0]) + '</small></div></div>' +
+            '<div class="rec-act"><span class="rec-links"><a class="spot" href="' + spotifyUrl(r) + '" target="_blank" rel="noopener">▶ Spotify</a>' +
+            '<a class="dz" href="https://www.deezer.com/track/' + id + '" target="_blank" rel="noopener">Deezer</a></span>' + judge + '</div></li>';
+        }).join('');
+        drawCounts();
+      }
+      var HELP_LOCAL = 'Listen on Spotify, then judge <b>the pick, not the song</b>: I can love a song and still find it a bad ' +
+        'recommendation (I knew it, or it is not what I want to discover). The next run learns from it.';
+      document.getElementById('rec-help').innerHTML = 'Tap ▶ Spotify to listen. After listening I judge each pick, from <b>--</b> bad pick to ' +
+        '<b>++</b> great find; good picks become "more like this" in the next run, bad ones "less like this".';
+      drawRecs();
+      recList.addEventListener('click', function (e) {
+        var b = e.target.closest('.verdict button'); if (!b || !canEdit) return;
+        var li = b.closest('.rec'), id = li.dataset.dz, r = RC.list[+li.dataset.n];
+        var fit = verdicts[id] === b.dataset.fit ? null : b.dataset.fit;  // tap the same verdict again to clear it
+        var box = b.parentNode; box.classList.add('saving');
+        fetch('api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deezer_id: id, fit: fit, artist: r.artist, name: r.name, list: RC.date, rank: +li.dataset.n + 1, model: RC.model }) })
+          .then(function (res) { if (!res.ok) throw new Error(res.status); return res.json(); })
+          .then(function (j) { verdicts = j.verdicts || {}; drawRecs(); })
+          .catch(function (err) { box.classList.remove('saving'); alert('The verdict could not be saved (' + err.message + '). Is python mb.py serve still running?'); });
+      });
+      // the private page (mb.py serve) answers this; GitHub Pages does not, so the public page stays read-only
+      fetch('api/feedback', { cache: 'no-store' }).then(function (res) {
+        if (!res.ok || !(res.headers.get('Content-Type') || '').includes('json')) return;
+        return res.json().then(function (j) {
+          canEdit = true; verdicts = j.verdicts || {};
+          document.getElementById('rec-help').innerHTML = HELP_LOCAL + ' <b>--</b> bad pick · <b>-</b> not for me · <b>=</b> fine · <b>+</b> good pick · <b>++</b> great find. ' +
+            'Saved to the Discover note (fit::); tap a verdict again to clear it.';
+          drawRecs();
+        });
+      }).catch(function () {});
       document.getElementById('rec-method').textContent = fmt(RC.candidates || 0) + ' candidates (incl. a control group of chart songs, never recommended) · ' +
         fmt(RC.library || 0) + ' library songs, weighted by Spotify top lists, Liked Songs and play counts · Essentia + CLAP embeddings → PCA · ' +
-        'cross-fitted PyTorch network (in → 128 → 32 → 1) · MMR diversity · links open the 30 s preview on Deezer';
+        'cross-fitted PyTorch network (in → 128 → 32 → 1) · MMR diversity · Spotify links matched by ISRC · my verdicts (++ … --) become extra positive / negative examples in the next run';
     }
 
     // ---------- ML lab: skip prediction ----------
